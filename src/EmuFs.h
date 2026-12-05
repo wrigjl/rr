@@ -112,6 +112,11 @@ public:
    */
   void truncate(uint64_t size);
 
+  /**
+   * Apply a successful fallocate() of the original file to this file.
+   */
+  void fallocate(int mode, uint64_t offset, uint64_t len);
+
 private:
   friend class EmuFs;
 

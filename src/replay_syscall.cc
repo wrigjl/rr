@@ -1530,6 +1530,28 @@ static void rep_process_syscall_arch(ReplayTask* t, ReplayTraceStep* step,
       return;
     }
 
+    case Arch::fallocate: {
+      // As for ftruncate: e.g. punching a hole discards data from shared
+      // mappings of the file.
+      int fd = (int)trace_regs.orig_arg1_signed();
+      int mode = (int)trace_regs.arg2();
+      uint64_t offset = trace_regs.arg3();
+      uint64_t len = trace_regs.arg4();
+      if (Arch::arch() == x86) {
+        // 32-bit x86 passes offset and len in two registers each.
+        offset = (uint32_t)trace_regs.arg3() |
+                 ((uint64_t)(uint32_t)trace_regs.arg4() << 32);
+        len = (uint32_t)trace_regs.arg5() |
+              ((uint64_t)(uint32_t)trace_regs.arg6() << 32);
+      }
+      FileMonitor* monitor = t->fd_table()->get_monitor(fd);
+      if (monitor && monitor->type() == FileMonitor::Mmapped) {
+        static_cast<MmappedFileMonitor*>(monitor)->did_fallocate(t, mode,
+                                                                 offset, len);
+      }
+      return;
+    }
+
     case Arch::process_vm_writev: {
       // Recorded data records may be for another process.
       ReplayTask* dest = t->session().find_task(t->regs().arg1());

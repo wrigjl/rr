@@ -39,6 +39,12 @@ public:
    */
   void did_ftruncate(Task* t, uint64_t size);
 
+  /**
+   * During replay, apply a successful fallocate() of the file to its
+   * EmuFile.
+   */
+  void did_fallocate(Task* t, int mode, uint64_t offset, uint64_t len);
+
 private:
   // Whether this monitor is still actively monitoring
   bool dead_;

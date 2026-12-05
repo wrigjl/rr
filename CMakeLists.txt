@@ -1178,6 +1178,7 @@ set(BASIC_TESTS
   exit_killed_during_preparation
   exit_with_syscallbuf_signal
   fadvise
+  fallocate_shared_mapping
   fake_ptrace_exit_siginfo
   fatal_init_signal
   fatal_sigsegv_thread

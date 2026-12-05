@@ -2,6 +2,7 @@
 
 #include "EmuFs.h"
 
+#include <fcntl.h>
 #include <syscall.h>
 #include <sys/mman.h>
 #include <linux/fs.h>
@@ -25,6 +26,10 @@ typedef __musl_loff_t loff_t;
 #include "log.h"
 
 using namespace std;
+
+#ifndef FALLOC_FL_WRITE_ZEROES
+#define FALLOC_FL_WRITE_ZEROES 0x80
+#endif
 
 namespace rr {
 
@@ -122,6 +127,58 @@ void EmuFile::ensure_size(uint64_t size) {
 void EmuFile::truncate(uint64_t size) {
   resize_shmem_segment(file, size);
   size_ = size;
+}
+
+// Copy |len| bytes within |fd| from offset |from| to offset |to|. The ranges
+// may overlap.
+static void move_file_data(ScopedFd& fd, uint64_t from, uint64_t to,
+                           uint64_t len) {
+  vector<uint8_t> buf(1024 * 1024);
+  for (uint64_t done = 0; done < len;) {
+    uint64_t chunk = min<uint64_t>(buf.size(), len - done);
+    // When moving data up, copy from the end so we don't overwrite data we
+    // haven't copied yet.
+    uint64_t pos = to > from ? len - done - chunk : done;
+    if (pread64(fd, buf.data(), chunk, from + pos) != (ssize_t)chunk ||
+        pwrite64(fd, buf.data(), chunk, to + pos) != (ssize_t)chunk) {
+      FATAL() << "Failed to move data in emulated file";
+    }
+    done += chunk;
+  }
+}
+
+static void punch_hole(ScopedFd& fd, uint64_t offset, uint64_t len) {
+  if (len && ::fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, offset,
+                         len)) {
+    FATAL() << "Failed to punch hole in emulated file";
+  }
+}
+
+void EmuFile::fallocate(int mode, uint64_t offset, uint64_t len) {
+  // The EmuFile is on tmpfs, which only supports some of these modes, so
+  // emulate the others.
+  if (mode & FALLOC_FL_COLLAPSE_RANGE) {
+    ensure_size(offset + len);
+    move_file_data(file, offset + len, offset, size_ - offset - len);
+    truncate(size_ - len);
+  } else if (mode & FALLOC_FL_INSERT_RANGE) {
+    ensure_size(offset);
+    uint64_t old_size = size_;
+    truncate(old_size + len);
+    move_file_data(file, offset, offset + len, old_size - offset);
+    punch_hole(file, offset, len);
+  } else {
+    if (mode & (FALLOC_FL_PUNCH_HOLE | FALLOC_FL_ZERO_RANGE |
+                FALLOC_FL_WRITE_ZEROES)) {
+      uint64_t end = min(offset + len, size_);
+      if (offset < end) {
+        punch_hole(file, offset, end - offset);
+      }
+    }
+    if (!(mode & FALLOC_FL_KEEP_SIZE)) {
+      ensure_size(offset + len);
+    }
+  }
 }
 
 std::string make_temp_name(const string& orig_path, dev_t orig_device,

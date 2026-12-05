@@ -121,4 +121,16 @@ void MmappedFileMonitor::did_ftruncate(Task* t, uint64_t size) {
   }
 }
 
+void MmappedFileMonitor::did_fallocate(Task* t, int mode, uint64_t offset,
+                                       uint64_t len) {
+  if (!t->session().is_replaying()) {
+    return;
+  }
+  EmuFile::shr_ptr emu_file =
+      t->session().as_replay()->emufs().find(device_, inode_);
+  if (emu_file) {
+    emu_file->fallocate(mode, offset, len);
+  }
+}
+
 } // namespace rr
